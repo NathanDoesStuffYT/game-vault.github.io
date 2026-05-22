@@ -1,0 +1,244 @@
+ <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FPV Drone Simulator</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; }
+        #static {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0px, rgba(255, 255, 255, 0.03) 1px, transparent 1px, transparent 4px);
+            pointer-events: none; z-index: 10;
+        }
+        #ui {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; display: flex; flex-direction: column;
+            justify-content: space-between; color: #0f0; padding: 20px;
+            box-sizing: border-box; z-index: 20; text-shadow: 1px 1px 2px #000;
+        }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; width: 30px; height: 30px;
+            border: 1px solid rgba(0, 255, 0, 0.4); transform: translate(-50%, -50%);
+        }
+        #msg {
+            position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%);
+            font-size: 32px; font-weight: bold; color: #fff; display: none;
+            background: rgba(255, 0, 0, 0.8); padding: 10px 20px; border: 2px solid #fff;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="static"></div>
+    <div id="ui">
+        <div>ALT: <span id="alt">0</span>m<br>SPD: <span id="spd">0</span>km/h</div>
+        <div id="msg">TARGET NEUTRALIZED</div>
+        <div style="text-align: right;">BANK: <span id="bank">0</span>°<br>LINK: HD_FPV</div>
+        <div id="crosshair"></div>
+    </div>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        let scene, camera, renderer;
+        let targets = [], rotors = [], environment = [];
+        const keys = {};
+        
+        let velocity = new THREE.Vector3(0,0,0);
+        let isResetting = false;
+        
+        // Physics constants
+        const gravity = -0.0045;
+        const thrustPower = 0.016;
+        const maxSpeed = 0.8;
+        const drag = 0.985;
+
+        // Camera State
+        let pitch = 0, yaw = 0, roll = 0;
+        let targetRoll = 0;
+
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xa0b0c0);
+            scene.fog = new THREE.Fog(0xa0b0c0, 100, 800);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1500);
+            resetDrone();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+            const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+            sun.position.set(200, 400, 100);
+            scene.add(sun);
+
+            // Ground
+            const ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), new THREE.MeshStandardMaterial({ color: 0x445533 }));
+            ground.rotation.x = -Math.PI / 2;
+            scene.add(ground);
+
+            // Propellers
+            const rMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+            for(let i=0; i<2; i++) {
+                const r = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.01, 0.08), rMat);
+                r.position.set(i === 0 ? -1.6 : 1.6, -0.9, -1.2);
+                camera.add(r);
+                rotors.push(r);
+            }
+            scene.add(camera);
+
+            spawnEnvironment();
+
+            window.addEventListener('keydown', (e) => keys[e.code] = true);
+            window.addEventListener('keyup', (e) => keys[e.code] = false);
+        }
+
+        function spawnEnvironment() {
+            // Rivers
+            for(let i=0; i<3; i++) {
+                const river = new THREE.Mesh(new THREE.PlaneGeometry(30, 6000), new THREE.MeshStandardMaterial({ color: 0x335577 }));
+                river.rotation.x = -Math.PI / 2;
+                river.position.set((i-1)*500, 0.02, 0);
+                scene.add(river);
+            }
+
+            // Textured Bricked Buildings & Underpasses
+            for (let i = 0; i < 40; i++) {
+                const x = (Math.random()-0.5)*1200;
+                const z = (Math.random()-0.5)*1200;
+                
+                if (Math.random() > 0.5) {
+                    createBuilding(x, z);
+                } else {
+                    createArch(x, z);
+                }
+            }
+
+            // Scatter some trees/bushes/trucks
+            for (let i = 0; i < 150; i++) {
+                const type = Math.random();
+                let obj;
+                if (type < 0.6) {
+                    obj = new THREE.Group();
+                    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 5), new THREE.MeshStandardMaterial({color: 0x3d2b1f}));
+                    const leaves = new THREE.Mesh(new THREE.SphereGeometry(3), new THREE.MeshStandardMaterial({color: 0x224422}));
+                    leaves.position.y = 5;
+                    obj.add(trunk, leaves);
+                } else {
+                    obj = new THREE.Group();
+                    const b = new THREE.Mesh(new THREE.BoxGeometry(4, 2, 8), new THREE.MeshStandardMaterial({color: 0x334422}));
+                    b.position.y = 1;
+                    obj.add(b);
+                    targets.push({ mesh: obj });
+                }
+                obj.position.set((Math.random()-0.5)*1500, 0, (Math.random()-0.5)*1500);
+                scene.add(obj);
+            }
+        }
+
+        function createBuilding(x, z) {
+            const h = 20 + Math.random() * 30;
+            const b = new THREE.Mesh(
+                new THREE.BoxGeometry(20, h, 20),
+                new THREE.MeshStandardMaterial({ color: 0x554444, roughness: 0.9 })
+            );
+            b.position.set(x, h/2, z);
+            scene.add(b);
+        }
+
+        function createArch(x, z) {
+            const group = new THREE.Group();
+            const mat = new THREE.MeshStandardMaterial({ color: 0x666666 });
+            const p1 = new THREE.Mesh(new THREE.BoxGeometry(4, 15, 10), mat);
+            const p2 = new THREE.Mesh(new THREE.BoxGeometry(4, 15, 10), mat);
+            const top = new THREE.Mesh(new THREE.BoxGeometry(20, 4, 10), mat);
+            p1.position.set(-8, 7.5, 0);
+            p2.position.set(8, 7.5, 0);
+            top.position.set(0, 15, 0);
+            group.add(p1, p2, top);
+            group.position.set(x, 0, z);
+            group.rotation.y = Math.random() * Math.PI;
+            scene.add(group);
+        }
+
+        function resetDrone() {
+            camera.position.set(0, 40, 200);
+            pitch = 0; yaw = 0; roll = 0; targetRoll = 0;
+            velocity.set(0,0,0);
+            isResetting = false;
+        }
+
+        function handleFlight() {
+            if (isResetting) return;
+
+            // Input rotation
+            const tSpd = 0.028;
+            let currentYawAction = 0;
+
+            if (keys['KeyA'] || keys['ArrowLeft']) currentYawAction = tSpd;
+            if (keys['KeyD'] || keys['ArrowRight']) currentYawAction = -tSpd;
+            
+            yaw += currentYawAction;
+            if (keys['ArrowUp']) pitch += tSpd;
+            if (keys['ArrowDown']) pitch -= tSpd;
+
+            // --- Horizontal Tilt (Roll) Logic ---
+            // Lean into turns: more yaw = more roll
+            targetRoll = currentYawAction * 15; // Multiply for dramatic banking
+            roll = THREE.MathUtils.lerp(roll, targetRoll, 0.1); // Smooth transition
+
+            pitch = Math.max(-1.45, Math.min(1.45, pitch));
+            
+            // Apply rotations in specific order to allow banking
+            camera.rotation.set(pitch, yaw, roll, 'YXZ');
+
+            // Movement
+            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+            if (keys['KeyW']) velocity.addScaledVector(forward, thrustPower);
+            if (keys['KeyS']) velocity.addScaledVector(forward, -thrustPower);
+
+            velocity.y += gravity;
+            velocity.multiplyScalar(drag);
+            if (velocity.length() > maxSpeed) velocity.setLength(maxSpeed);
+
+            camera.position.add(velocity);
+
+            // Ground/UI
+            if (camera.position.y < 0.6) resetDrone();
+            rotors.forEach(r => r.rotation.y += (keys['KeyW'] ? 0.9 : 0.2));
+            document.getElementById('alt').innerText = Math.round(camera.position.y);
+            document.getElementById('spd').innerText = Math.round(velocity.length() * 100);
+            document.getElementById('bank').innerText = Math.round(roll * 57.3); // Rad to Deg
+        }
+
+        function fire() {
+            if (isResetting) return;
+            const ray = new THREE.Raycaster();
+            ray.setFromCamera(new THREE.Vector2(0,0), camera);
+            const hits = ray.intersectObjects(targets.map(t => t.mesh), true);
+            if (hits.length > 0) {
+                isResetting = true;
+                document.getElementById('msg').style.display = 'block';
+                setTimeout(() => { document.getElementById('msg').style.display = 'none'; resetDrone(); }, 1000);
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            handleFlight();
+            if (keys['Space']) fire();
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>

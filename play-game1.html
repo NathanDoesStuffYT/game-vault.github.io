@@ -1,0 +1,55 @@
+  <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Playing...</title>
+    <style>
+        body {
+            margin: 0;
+            background: #000;
+            color: white;
+            font-family: sans-serif;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+        nav {
+            background: #1a1a1a;
+            padding: 10px 20px;
+            display: flex;
+            align-items: center;
+        }
+        .back-btn {
+            color: #ff0055;
+            text-decoration: none;
+            font-weight: bold;
+            margin-right: 20px;
+        }
+        #game-container {
+            flex-grow: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+    </style>
+</head>
+<body>
+
+<nav>
+    <a href="../home.html" class="back-btn">← Back to Menu</a>
+    <span>Now Playing: <strong>FPV Drone Simulator</strong></span>
+</nav>
+
+<div id="game-container">
+    <iframe src="game1-source.html"></iframe>
+</div>
+
+</body>
+</html>
